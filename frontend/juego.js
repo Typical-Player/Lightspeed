@@ -39,6 +39,16 @@ const TROPHY = `<svg class="trophy" viewBox="0 0 120 120" aria-hidden="true"><pa
 
 const app = document.getElementById("app");
 let state = null;
+let loading = true;
+let loadMsg = "Cargando Python...";
+
+function setMsg(text) {
+  loadMsg = text;
+  const el = document.getElementById("loadmsg");
+  if (el) el.textContent = text;
+}
+const nextPaint = () =>
+  new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
 
 let utterance,
   voices = [],
@@ -174,15 +184,29 @@ const FILES = [
 
 async function initPython() {
   const pyodide = await loadPyodide();
+  setMsg("Cargando archivos…");
   for (const file of FILES) {
     const text = await (await fetch(`py/${file}`)).text();
     pyodide.FS.mkdirTree(`/app/${file.split("/")[0]}`);
     pyodide.FS.writeFile(`/app/${file}`, text);
   }
   pyodide.runPython("import sys; sys.path.insert(0, '/app')");
+  setMsg("Entrenando al tutor…");
+  await nextPaint(); // let the browser draw this message before training blocks it
   api = pyodide.pyimport("backend.api");
 }
-const ready = initPython();
+
+const ready = initPython()
+  .then(() => {
+    loading = false;
+    render();
+  })
+  .catch((e) => {
+    console.error(e);
+    setMsg("No se pudo cargar. Recarga la página.");
+    document.querySelector(".spinner")?.remove();
+    throw e;
+  });
 
 async function call(path) {
   await ready;
@@ -308,15 +332,16 @@ function startScreen() {
       (label, i) => `<a class="btn" onclick="newGame(${i + 1})">${label}</a>`,
     )
     .join("");
+  const menu = loading
+    ? `<div class="loading" role="status"><span class="spinner"></span><span id="loadmsg">${loadMsg}</span></div>`
+    : `<div class="mode">
+        <a class="${solo ? "" : "on"}" onclick="setSolo(false)">Con bots</a>
+        <a class="${solo ? "on" : ""}" onclick="setSolo(true)">Solo</a>
+      </div>
+      ${levels}`;
   return `<div class="band"></div>
   <div class="center grow"><div class="disc">${pic("boost", "Persona corriendo", 170)}</div><h1 class="title">Lightspeed</h1>${speaker("Lightspeed")}</div>
-  <div class="menu">
-    <div class="mode">
-      <a class="${solo ? "" : "on"}" onclick="setSolo(false)">Con bots</a>
-      <a class="${solo ? "on" : ""}" onclick="setSolo(true)">Solo</a>
-    </div>
-    ${levels}
-  </div>`;
+  <div class="menu">${menu}</div>`;
 }
 
 function chrome() {
