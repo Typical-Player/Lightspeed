@@ -1,0 +1,350 @@
+const COLORS = ["#DC322F", "#268BD2", "#3CA03C", "#C846A0"];
+const NAMES = ["TÚ", "1", "2", "3"];
+const LABELS = ["Tú", "Bot 1", "Bot 2", "Bot 3"];
+const SAY = {
+  left: "ir a la izquierda",
+  forward: "ir recto",
+  right: "ir a la derecha",
+};
+const ICON = { left: "left", forward: "move_moveforward", right: "right" };
+const TILE = {
+  M: "meta",
+  "#": "wall",
+  ".": "free",
+  a: "free tb",
+  b: "free tp",
+};
+const VIEW = 6;
+const wide = matchMedia("(min-width: 900px)");
+
+const SOUNDS = {
+  music: "assets/audio/synthetic.mp3",
+  move: "assets/move.mp3",
+  tap: "assets/audio/click.mp3",
+  correct: "assets/correct.mp3",
+  wrong: "assets/wrong.mp3",
+  end: "assets/end.mp3",
+};
+const CREDITS = [
+  "<b>Lightspeed</b> 2026 - Apache License 2.0",
+  "Música: Synthetic - FSM Team & < e s c p >. Licencia: Creative Commons / Attribution 4.0 International (CC BY 4.0).",
+  "Efectos de sonido: Cristofer Apaza. Licencia: CC0 1.0 Universal.",
+  "Pictograms author: Sergio Palao. Origin: ARASAAC (http://www.arasaac.org). License: CC (BY-NC-SA). Owner: Government of Aragon (Spain)",
+];
+
+const STAR = `<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,1.5 15.2,8.4 22.6,9.2 17,14.2 18.7,21.6 12,17.8 5.3,21.6 7,14.2 1.4,9.2 8.8,8.4" fill="#FFC21A" stroke="#172033" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+const HEART = `<svg class="heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8.5-5.4-8.5-11.2A4.6 4.6 0 0 1 12 7.4a4.6 4.6 0 0 1 8.5 2.4C20.5 15.6 12 21 12 21z" fill="#FFC21A" stroke="#172033" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+const CHECK = `<svg class="check" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#1F7A45"/><path d="M6.5 12.5l3.8 3.8 7.2-8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const TROPHY = `<svg class="trophy" viewBox="0 0 120 120" aria-hidden="true"><path d="M32 22H12v10a24 24 0 0 0 24 24M88 22h20v10a24 24 0 0 1-24 24" fill="none" stroke="#172033" stroke-width="5" stroke-linecap="round"/><path d="M30 10h60v32a30 30 0 0 1-60 0z" fill="#FFD23F" stroke="#172033" stroke-width="5" stroke-linejoin="round"/><rect x="52" y="72" width="16" height="16" fill="#FFD23F" stroke="#172033" stroke-width="5"/><rect x="34" y="88" width="52" height="16" rx="5" fill="#FFD23F" stroke="#172033" stroke-width="5"/></svg>`;
+
+const app = document.getElementById("app");
+let state = null;
+
+let utterance,
+  voices = [],
+  ttsLang = localStorage.getItem("ttsLang"),
+  settingsOpen = false,
+  infoOpen = false;
+let difficulty = 2;
+let solo = false;
+const setSolo = (v) => {
+  solo = v;
+  render(false);
+};
+const newGame = (n = difficulty) => {
+  difficulty = n;
+  infoOpen = false;
+  resetMotion();
+  call(`new/${n}?solo=${solo}`);
+};
+
+let sound = localStorage.getItem("sound") !== "off";
+const audio = Object.fromEntries(
+  Object.entries(SOUNDS).map(([name, src]) => [name, new Audio(src)]),
+);
+audio.music.loop = true;
+audio.music.volume = 0.4;
+
+const play = (name) => {
+  if (!sound) return;
+  audio[name].currentTime = 0;
+  audio[name].play().catch(() => {});
+};
+
+document.addEventListener("click", (e) => {
+  if (sound && audio.music.paused) audio.music.play().catch(() => {});
+  if (e.target.closest("a, button")) play("tap");
+});
+
+const pic = (name, alt, size) =>
+  `<img class="pic" src="assets/${name}.png" alt="${alt}" style="--s:${size}px">`;
+const num = (n, size) => pic(`number_${n}`, `Número ${n}`, size);
+const numTile = (n) => `<span class="tile-p">${num(n, 70)}</span>`;
+const speaker = (text) =>
+  !ttsLang
+    ? ""
+    : `<button class="tts" aria-label="Escuchar" onclick="say('${text}')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5v5h4l5 4v-13l-5 4z" fill="#172033"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="#172033" stroke-width="2" stroke-linecap="round"/></svg></button>`;
+const bar = (s) =>
+  `<div class="bar"><span class="brand">Lightspeed</span><span class="score">${STAR}<b>${s.points[0]}</b><span>puntos</span></span></div>`;
+const go = (label, action) =>
+  `<a class="btn go" onclick="${action}"><span class="tile-p">${pic("move_moveforward", "Avanzar", 56)}</span>${label}</a>`;
+
+function loadVoices() {
+  voices = speechSynthesis.getVoices();
+  const before = ttsLang;
+  if (!voices.some((v) => v.lang === ttsLang)) {
+    ttsLang =
+      (voices.find((v) => v.lang.startsWith("es")) || voices[0] || {}).lang ||
+      null;
+  }
+  if (ttsLang !== before || settingsOpen) render(false);
+}
+speechSynthesis.onvoiceschanged = loadVoices;
+
+function say(text) {
+  if (!ttsLang || !sound) return;
+  speechSynthesis.cancel();
+  utterance = new SpeechSynthesisUtterance(text);
+  utterance.voice = voices.find((v) => v.lang === ttsLang);
+  utterance.lang = ttsLang;
+  setTimeout(() => speechSynthesis.speak(utterance), 100);
+}
+
+function setLang(lang) {
+  ttsLang = lang;
+  localStorage.setItem("ttsLang", lang);
+  say("Hola");
+}
+
+function toggleSettings() {
+  settingsOpen = !settingsOpen;
+  render();
+}
+
+function setSound(on) {
+  sound = on;
+  localStorage.setItem("sound", on ? "on" : "off");
+  if (on) audio.music.play().catch(() => {});
+  else {
+    audio.music.pause();
+    speechSynthesis.cancel();
+  }
+}
+
+function toggleInfo() {
+  infoOpen = !infoOpen;
+  render();
+}
+
+const langName = (code) => {
+  try {
+    return new Intl.DisplayNames(["es"], { type: "language" }).of(
+      code.replace("_", "-"),
+    );
+  } catch {
+    return code;
+  }
+};
+
+function settingsPanel() {
+  if (!settingsOpen) return "";
+  const langs = [...new Set(voices.map((v) => v.lang))].sort();
+  const voice = ttsLang
+    ? `<label>Idioma de la voz<select onchange="setLang(this.value)">${langs
+        .map(
+          (l) =>
+            `<option value="${l}"${l === ttsLang ? " selected" : ""}>${langName(l)}</option>`,
+        )
+        .join("")}</select></label>`
+    : `<p>No hay voces instaladas. El audio está desactivado.</p>`;
+  const animations = `<label><input type="checkbox" ${motion ? "checked" : ""} onchange="setMotion(this.checked)"> Animaciones</label>`;
+  const audioToggle = `<label><input type="checkbox" ${sound ? "checked" : ""} onchange="setSound(this.checked)"> Sonido</label>`;
+  return `<div class="settings">${voice}${animations}${audioToggle}</div>`;
+}
+
+let api;
+const FILES = [
+  "backend/board.py",
+  "backend/challenge.py",
+  "backend/game.py",
+  "backend/api.py",
+  "ia_models/qlearning.py",
+  "ia_models/search.py",
+];
+
+async function initPython() {
+  const pyodide = await loadPyodide();
+  for (const file of FILES) {
+    const text = await (await fetch(`py/${file}`)).text();
+    pyodide.FS.mkdirTree(`/app/${file.split("/")[0]}`);
+    pyodide.FS.writeFile(`/app/${file}`, text);
+  }
+  pyodide.runPython("import sys; sys.path.insert(0, '/app')");
+  api = pyodide.pyimport("backend.api");
+}
+const ready = initPython();
+
+async function call(path) {
+  await ready;
+  const [route, query] = path.split("?");
+  const [kind, arg] = route.split("/");
+  const solo = new URLSearchParams(query).get("solo") === "true";
+  const json =
+    kind === "new"
+      ? api.new_game(+arg, solo)
+      : kind === "move"
+        ? api.move(arg)
+        : kind === "answer"
+          ? api.answer(+arg)
+          : api.next_step();
+  state = JSON.parse(json);
+  if (state.phase === "over") play("end");
+  else if (kind === "move") play("move");
+  else if (kind === "answer")
+    play(state.feedback === "ok" ? "correct" : "wrong");
+  render();
+}
+
+function board(s) {
+  const tokens = [...s.bots.keys()]
+    .map((i) => i + 1)
+    .concat(0)
+    .map((i) => [i, i === 0 ? s.player : s.bots[i - 1]]);
+  const dest = s.suggestion && s.suggestion.to;
+  const cols = s.layout[0].length;
+  const size = wide.matches ? 72 : Math.min(56, Math.floor(340 / cols));
+  const rows = Math.min(VIEW, s.layout.length);
+  const tiles = s.layout
+    .map((row, r) =>
+      [...row]
+        .map((ch, c) => {
+          const here = tokens
+            .filter(([, p]) => p[0] === r && p[1] === c)
+            .map(
+              ([id]) =>
+                `<span class="tok" data-id="${id}" style="background:${COLORS[id]}">${NAMES[id]}</span>`,
+            )
+            .join("");
+          const pts = s.bonus[ch]
+            ? `${pic("boost", "Casilla de puntos", 24)}<b>+${s.bonus[ch]}</b>`
+            : "";
+          const mark = dest && dest[0] === r && dest[1] === c ? " dest" : "";
+          return `<div class="tile ${TILE[ch]}${mark}">${pts}${here}</div>`;
+        })
+        .join(""),
+    )
+    .join("");
+  return `<div class="map" data-size="${size}" style="--t:${size}px;--cols:${cols};--rows:${rows}" role="img" aria-label="Mapa de la pista: ${cols} carriles, meta arriba"><div class="view"><div class="grid" style="--pr:${s.player[0]};--pc:${s.player[1]}">${tiles}</div></div></div>`;
+}
+
+function operation(c, slot) {
+  return `<div class="op">${numTile(c.a)}<span class="sym">${c.op === "+" ? "+" : "−"}</span>${numTile(c.b)}<span class="sym">=</span>${slot}</div>`;
+}
+
+function moveScreen(s) {
+  const sug = s.suggestion.name;
+  const moves = ["left", "forward", "right"]
+    .map((name) => {
+      const off = s.legal.includes(name) ? "" : " off";
+      const star = name === sug ? `<i>${STAR}</i>` : "";
+      return `<a class="mv${name === sug ? " sug" : ""}${off}" aria-label="${SAY[name]}" onclick="call('move/${name}')">${pic(ICON[name], SAY[name], 92)}${star}</a>`;
+    })
+    .join("");
+  return `${bar(s)}${board(s)}
+    <div class="legend"><span class="lg tb">${pic("boost", "", 18)}+10</span><span class="lg tp">${pic("boost", "", 18)}+20</span><span class="lg ds">Destino sugerido</span></div>
+    <div class="tutor">${pic(ICON[sug], SAY[sug], 76)}<div><b>El tutor sugiere</b><br>${SAY[sug]}</div>${speaker(`El tutor sugiere ${SAY[sug]}`)}</div>
+    <div class="moves">${moves}</div>`;
+}
+
+function challengeScreen(s) {
+  const c = s.challenge;
+  const kind = c.value === 20 ? ["tp", "P"] : ["tb", "B"];
+  const retry = s.feedback === "retry";
+  const options = c.options
+    .map(
+      (n) =>
+        `<a class="opt${s.tried.includes(n) ? " tried" : ""}" aria-label="Número ${n}" onclick="call('answer/${n}')">${num(n, 100)}</a>`,
+    )
+    .join("");
+  return `${bar(s)}
+    <div class="lockchip ${kind[0]}">${pic("blocked", "Candado", 46)}<span><b>Casilla ${kind[1]}</b> +${c.value} puntos</span></div>
+    <div class="panel">${speaker(`${c.a} ${c.op === "+" ? "más" : "menos"} ${c.b}`)}${operation(c, `<span class="slot"><b>?</b></span>`)}</div>
+    ${retry ? `<div class="soft">${HEART}<div><b>¡Casi!</b><br>Inténtalo otra vez</div></div>` : ""}
+    <div class="opts">${options}</div>
+    <div class="tries" aria-label="Intento ${s.tried.length + 1} de 2"><i class="on"></i><i class="${retry ? "on" : ""}"></i></div>`;
+}
+
+function feedbackScreen(s) {
+  const c = s.challenge;
+  const result = num(c.answer, 70);
+  const body =
+    s.feedback === "ok"
+      ? `<div class="center grow ok"><div class="stars">${STAR}${STAR}${STAR}</div><h1 class="big ok">¡Muy bien!</h1>${speaker("¡Muy bien!")}
+        <div class="panel okp">${operation(c, `<span class="slot done">${result}${CHECK}</span>`)}</div>
+        <div class="plus">${STAR}<b>+${c.value} puntos</b></div></div>`
+      : `<div class="center grow"><div class="soft wide">${HEART}<div><b>¡Buen intento!</b><br>La respuesta era ${c.answer}</div></div>${speaker(`Buen intento. La respuesta era ${c.answer}`)}
+        <div class="panel okp">${operation(c, `<span class="slot shown">${result}</span>`)}</div></div>`;
+  return `${bar(s)}${body}${go("Seguir", "call('next')")}`;
+}
+
+function overScreen(s) {
+  const first = s.ranking[0].id === 0 && !s.solo;
+  const mine = s.points[0];
+  const rows = s.ranking
+    .map(
+      (r, i) =>
+        `<div class="rk${r.id === 0 ? " me" : ""}"><span class="pos">${i + 1}</span><span class="tok" style="background:${COLORS[r.id]}">${NAMES[r.id]}</span><span class="nm">${LABELS[r.id]}</span><span class="pt">${STAR}<b>${r.points}</b></span></div>`,
+    )
+    .join("");
+  return `<div class="band"></div>
+    <div class="center">${TROPHY}<h1 class="big">¡Llegaste a la meta!</h1><p class="win">${first ? "Ganas con " : "Terminas con "}<b>${mine} puntos</b></p>${speaker(`Llegaste a la meta. ${first ? "Ganas" : "Terminas"} con ${mine} puntos`)}</div>
+    <div class="ranking">${rows}</div>
+    <a class="btn go sm" onclick="newGame()"><span class="tile-p">${pic("move_moveforward", "Avanzar", 56)}</span>Jugar otra vez</a>`;
+}
+
+function startScreen() {
+  const levels = ["Fácil", "Medio", "Difícil"]
+    .map(
+      (label, i) => `<a class="btn" onclick="newGame(${i + 1})">${label}</a>`,
+    )
+    .join("");
+  return `<div class="band"></div>
+  <div class="center grow"><div class="disc">${pic("boost", "Persona corriendo", 170)}</div><h1 class="title">Lightspeed</h1>${speaker("Lightspeed")}</div>
+  <div class="menu">
+    <div class="mode">
+      <a class="${solo ? "" : "on"}" onclick="setSolo(false)">Con bots</a>
+      <a class="${solo ? "on" : ""}" onclick="setSolo(true)">Solo</a>
+    </div>
+    ${levels}
+  </div>`;
+}
+
+function chrome() {
+  const info = state
+    ? ""
+    : `<button class="infobtn" aria-label="Información" onclick="toggleInfo()">i</button>${
+        infoOpen
+          ? `<div class="settings info">${CREDITS.map((t) => `<p>${t}</p>`).join("")}</div>`
+          : ""
+      }`;
+  return `<button class="gear" aria-label="Ajustes" onclick="toggleSettings()">⚙</button>${settingsPanel()}${info}`;
+}
+
+function render(entrance = true) {
+  const screens = {
+    move: moveScreen,
+    challenge: challengeScreen,
+    feedback: feedbackScreen,
+    over: overScreen,
+  };
+  app.classList.toggle("play", !!state && state.phase === "move");
+  app.innerHTML =
+    (state ? screens[state.phase](state) : startScreen()) + chrome();
+  animateScreen(state, entrance);
+  if (state && state.phase === "move")
+    say(`El tutor sugiere ${SAY[state.suggestion.name]}`);
+}
+
+wide.onchange = () => render(false);
+loadVoices();
+render();
