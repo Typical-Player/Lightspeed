@@ -2,6 +2,7 @@ const { animate, createScope, stagger, utils } = anime;
 
 let scope,
   seen = null,
+  prevPhase = null,
   shownPoints = 0;
 let motion = localStorage.getItem("motion")
   ? localStorage.getItem("motion") === "on"
@@ -9,6 +10,7 @@ let motion = localStorage.getItem("motion")
 
 function resetMotion() {
   seen = null;
+  prevPhase = null;
   shownPoints = 0;
 }
 
@@ -21,6 +23,8 @@ function setMotion(on) {
 
 function animateScreen(s, entrance) {
   if (scope) scope.revert();
+  const before = prevPhase; // phase shown last time, to avoid replaying entrances
+  prevPhase = s ? s.phase : null;
   if (!motion) return;
   scope = createScope({ root: app }).add(() => {
     if (settingsOpen || infoOpen) {
@@ -39,7 +43,7 @@ function animateScreen(s, entrance) {
       feedback: feedbackAnimations,
       over: overAnimations,
     };
-    (s ? screens[s.phase] : startAnimations)(s, entrance);
+    (s ? screens[s.phase] : startAnimations)(s, entrance, before);
   });
 }
 
@@ -78,7 +82,7 @@ function startAnimations(_, entrance) {
   }
 }
 
-function moveAnimations(s) {
+function moveAnimations(s, _entrance, before) {
   const map = app.querySelector(".map");
   const size = +map.dataset.size;
   const cols = s.layout[0].length;
@@ -127,18 +131,20 @@ function moveAnimations(s) {
     loop: true,
     alternate: true,
   });
-  animate(".tutor, .mv", {
-    opacity: [0, 1],
-    delay: stagger(60),
-    duration: 350,
-    ease: "outQuad",
-  });
-  animate(".tutor .pic, .mv .pic", {
-    y: [18, 0],
-    delay: stagger(60),
-    duration: 450,
-    ease: "outBack",
-  });
+  if (before !== "move")
+    animate(".tutor, .mv", {
+      opacity: [0, 1],
+      delay: stagger(60),
+      duration: 350,
+      ease: "outQuad",
+    });
+  if (before !== "move")
+    animate(".tutor .pic, .mv .pic", {
+      y: [18, 0],
+      delay: stagger(60),
+      duration: 450,
+      ease: "outBack",
+    });
   animate(".mv.sug i", {
     scale: [1, 1.3],
     duration: 600,
