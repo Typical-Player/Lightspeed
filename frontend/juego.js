@@ -40,7 +40,9 @@ const TROPHY = `<svg class="trophy" viewBox="0 0 120 120" aria-hidden="true"><pa
 
 const app = document.getElementById("app");
 let state = null;
-let loading = true;
+let loading = true; // Python (Pyodide) still downloading in the background
+let pendingLoad = false; // the player asked to start a game before Python was ready
+let loadToken = 0;
 let loadMsg = "Cargando Python...";
 
 function setMsg(text) {
@@ -198,55 +200,57 @@ function settingsPanel() {
   return `<div class="settings">${voice}${animations}${audioToggle}</div>`;
 }
 
-let api;
-const FILES = [
-  "backend/board.py",
-  "backend/challenge.py",
-  "backend/game.py",
-  "backend/api.py",
-  "ia_models/qlearning.py",
-  "ia_models/search.py",
-];
-
-async function initPython() {
-  const pyodide = await loadPyodide();
-  setMsg("Cargando archivos…");
-  for (const file of FILES) {
-    const text = await (await fetch(`py/${file}`)).text();
-    pyodide.FS.mkdirTree(`/app/${file.split("/")[0]}`);
-    pyodide.FS.writeFile(`/app/${file}`, text);
-  }
-  pyodide.runPython("import sys; sys.path.insert(0, '/app')");
-  setMsg("Entrenando al tutor…");
-  await nextPaint(); // let the browser draw this message before training blocks it
-  api = pyodide.pyimport("backend.api");
-}
-
-const ready = initPython()
-  .then(() => {
-    loading = false;
-    render();
-  })
-  .catch((e) => {
-    console.error(e);
-    setMsg("No se pudo cargar. Recarga la página.");
-    document.querySelector(".spinner")?.remove();
-    throw e;
+// Python runs in a Web Worker (pyworker.js); we talk to it with messages.
+const worker = new Worker("pyworker.js");
+const waiting = new Map();
+let rpcId = 0;
+const ready = new Promise((resolve, reject) => {
+  worker.onmessage = ({ data: m }) => {
+    if (m.type === "msg") setMsg(m.text);
+    else if (m.type === "ready") {
+      loading = false; // no re-render: the menu / tutorial keep running untouched
+      resolve();
+    } else if (m.type === "error") reject(new Error(m.text));
+    else if (m.type === "result") {
+      const w = waiting.get(m.id);
+      waiting.delete(m.id);
+      if (m.error) w.reject(new Error(m.error));
+      else w.resolve(m.json);
+    }
+  };
+  worker.onerror = (e) => reject(new Error(e.message || "Error del worker"));
+});
+ready.catch((e) => {
+  console.error(e);
+  setMsg("No se pudo cargar. Recarga la página.");
+  document.querySelector(".spinner")?.remove();
+});
+const request = (kind, arg, solo) =>
+  new Promise((resolve, reject) => {
+    const id = ++rpcId;
+    waiting.set(id, { resolve, reject });
+    worker.postMessage({ id, kind, arg, solo });
   });
 
+
 async function call(path) {
+  // Only block with a loading screen if a game is requested before Python is ready.
+  const waited = path.startsWith("new/") && loading;
+  const token = ++loadToken;
+  if (waited) {
+    pendingLoad = true;
+    render();
+    say("Un momento. Cargando el juego.");
+  }
   await ready;
+  if (waited) {
+    if (!pendingLoad || token !== loadToken) return; // cancelled or superseded
+    pendingLoad = false;
+  }
   const [route, query] = path.split("?");
   const [kind, arg] = route.split("/");
   const solo = new URLSearchParams(query).get("solo") === "true";
-  const json =
-    kind === "new"
-      ? api.new_game(+arg, solo)
-      : kind === "move"
-        ? api.move(arg)
-        : kind === "answer"
-          ? api.answer(+arg)
-          : api.next_step();
+  const json = await request(kind, arg, solo);
   state = JSON.parse(json);
   if (state.phase === "over") play("end");
   else if (kind === "move") play("move");
@@ -364,9 +368,7 @@ function startScreen() {
         `<a class="btn lvl" aria-label="${label}" onclick="newGame(${i + 1})">${STAR.repeat(i + 1)}</a>`,
     )
     .join("");
-  const menu = loading
-    ? `<div class="loading" role="status"><span class="spinner"></span><span id="loadmsg">${loadMsg}</span></div>`
-    : `<div class="mode">
+  const menu = `<div class="mode">
         <a class="${solo ? "" : "on"}" aria-label="Con bots" onclick="setSolo(false)">${[0, 1, 2, 3].map(figure).join("")}</a>
         <a class="${solo ? "on" : ""}" aria-label="Solo" onclick="setSolo(true)">${figure(0)}</a>
       </div>
@@ -396,13 +398,15 @@ function render(entrance = true) {
   };
   app.classList.toggle("play", !!state && state.phase === "move");
   if (tutorialStep === null) stopDemo();
-  app.classList.toggle("start", !state && tutorialStep === null);
+  app.classList.toggle("start", !state && tutorialStep === null && !pendingLoad);
   app.innerHTML =
     (tutorialStep !== null
       ? tutorialScreen()
-      : state
-        ? screens[state.phase](state)
-        : startScreen()) + chrome();
+      : pendingLoad
+        ? loadingScreen()
+        : state
+          ? screens[state.phase](state)
+          : startScreen()) + chrome();
   if (tutorialStep !== null) {
     if (scope) scope.revert();
     stopDemo();
@@ -556,7 +560,10 @@ document.addEventListener("keydown", (e) => {
     else if (k === "Escape") endTutorial();
     else handled = false;
   } else if (!state) {
-    if (!loading && ["1", "2", "3"].includes(k)) newGame(+k);
+    if (pendingLoad) {
+      if (k === "Escape") cancelLoad();
+      else handled = false;
+    } else if (["1", "2", "3"].includes(k)) newGame(+k);
     else handled = false;
   } else if (state.phase === "move") {
     const name = { ArrowLeft: "left", ArrowUp: "forward", ArrowRight: "right" }[k];
@@ -592,6 +599,17 @@ app.addEventListener("mouseover", (e) => {
   const name = el.getAttribute("aria-label") || el.textContent.trim();
   if (name) say(name);
 });
+
+function loadingScreen() {
+  return `<div class="band"></div>
+    <div class="center grow"><div class="disc">${pic("boost", "Persona corriendo", 170)}</div>
+      <div class="loading" role="status"><span class="spinner"></span><span id="loadmsg">${loadMsg}</span></div></div>
+    <div class="menu"><a class="btn sm alt" onclick="cancelLoad()">Volver al menú</a></div>`;
+}
+function cancelLoad() {
+  pendingLoad = false;
+  render();
+}
 
 function toMenu() {
   state = null;
