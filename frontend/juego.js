@@ -263,7 +263,7 @@ function board(s) {
     .map((i) => [i, i === 0 ? s.player : s.bots[i - 1]]);
   const dest = s.suggestion && s.suggestion.to;
   const cols = s.layout[0].length;
-  const size = wide.matches ? 72 : Math.min(56, Math.floor(340 / cols));
+  const size = s.demo ? 56 : wide.matches ? 72 : Math.min(56, Math.floor(340 / cols));
   const rows = Math.min(VIEW, s.layout.length);
   const tiles = s.layout
     .map((row, r) =>
@@ -395,6 +395,7 @@ function render(entrance = true) {
     over: overScreen,
   };
   app.classList.toggle("play", !!state && state.phase === "move");
+  if (tutorialStep === null) stopDemo();
   app.classList.toggle("start", !state && tutorialStep === null);
   app.innerHTML =
     (tutorialStep !== null
@@ -404,7 +405,9 @@ function render(entrance = true) {
         : startScreen()) + chrome();
   if (tutorialStep !== null) {
     if (scope) scope.revert();
-    say(TUTORIAL[tutorialStep].text);
+    stopDemo();
+    if (TUTORIAL[tutorialStep].demo) startDemo();
+    else say(TUTORIAL[tutorialStep].text);
     return;
   }
   animateScreen(state, entrance);
@@ -413,33 +416,113 @@ function render(entrance = true) {
 }
 
 // ---------- Tutorial (first play, replayable from the menu) ----------
-const TUTORIAL = [
-  { pics: ["boost"], text: "Hola. Tienes que llegar a la meta." },
-  { pics: ["left", "move_moveforward", "right"], text: "Toca una flecha para moverte. También puedes usar las flechas del teclado." },
-  { pics: ["star"], text: "El tutor te ayuda. Sigue la estrella." },
-  { pics: ["blocked"], text: "En las casillas de colores hay una cuenta. Elige el número correcto." },
-  { pics: ["boost"], text: "Si aciertas, ganas puntos. Vamos." },
-];
+// The tutorial is just the live gameplay demo (see DEMO below).
+const TUTORIAL = [{ demo: true, text: "Mira cómo se juega." }];
 const BIGSTAR = STAR.replace('class="star"', 'class="star" style="width:150px;height:150px"');
 
 function tutorialScreen() {
   const t = TUTORIAL[tutorialStep];
   const last = tutorialStep === TUTORIAL.length - 1;
+  const dots = TUTORIAL.map((_, i) => `<i class="${i === tutorialStep ? "on" : ""}"></i>`).join("");
+  const next = go(last ? "A jugar" : "Siguiente", "tutorialNext()");
+  const prog = TUTORIAL.length < 2 ? "" : `<div class="tries tdots" aria-label="Paso ${tutorialStep + 1} de ${TUTORIAL.length}">${dots}</div>`;
+  if (t.demo) {
+    const spk = speaker("x").replace("say('x')", "say(document.querySelector('.tt').textContent)");
+    return `<div class="demohead"><p class="big tt dc">${t.text}</p>${spk}</div>
+      <div class="demo"><div class="demo-in">${demoBody(DEMO[0].s)}</div></div>
+      ${prog}<div class="demo-step wait">${next}</div>
+      <div class="skiprow"><a class="skip" onclick="startDemo()">Ver otra vez</a><a class="skip" onclick="endTutorial()">Saltar</a></div>`;
+  }
   const size = t.pics.length > 1 ? 92 : 170;
   const pics = t.pics.map((p) => (p === "star" ? BIGSTAR : pic(p, "", size))).join("");
-  const dots = TUTORIAL.map((_, i) => `<i class="${i === tutorialStep ? "on" : ""}"></i>`).join("");
   return `<div class="band"></div>
     <div class="center grow"><div class="tpics">${pics}</div><p class="big tt">${t.text}</p>${speaker(t.text)}</div>
-    <div class="tries tdots" aria-label="Paso ${tutorialStep + 1} de ${TUTORIAL.length}">${dots}</div>
-    ${go(last ? "A jugar" : "Siguiente", "tutorialNext()")}
+    ${prog}${next}
     <a class="skip" onclick="endTutorial()">Saltar</a>`;
 }
+
+// ---------- Scripted gameplay demo (shown inside the tutorial) ----------
+const DB = {
+  demo: true, solo: true, bots: [], tried: [], bonus: { a: 10, b: 20 },
+  layout: ["MMMMM", "#...#", "#.a.#", "#...#", "#...#"],
+  legal: ["left", "forward", "right"],
+};
+const D_MOVE1 = { ...DB, phase: "move", player: [4, 2], points: [0], suggestion: { name: "forward", to: [3, 2] } };
+const D_MOVE2 = { ...DB, phase: "move", player: [3, 2], points: [0], suggestion: { name: "forward", to: [2, 2] } };
+const D_SUM = { ...DB, phase: "challenge", player: [2, 2], points: [0], challenge: { a: 2, b: 1, op: "+", value: 10, answer: 3, options: [2, 3, 4, 5] } };
+const D_OK = { ...D_SUM, phase: "feedback", feedback: "ok", points: [10] };
+// press = element that gets the red "tap here" highlight shortly before the next frame
+const DEMO = [
+  { s: D_MOVE1, wait: 4000, text: "Tienes que llegar a la meta, arriba." },
+  { s: D_MOVE1, wait: 5200, press: ".mv.sug", text: "El tutor sugiere ir recto. Toca la flecha con la estrella." },
+  { s: D_MOVE2, wait: 4600, press: ".mv.sug", text: "Muy bien. Otra vez recto, hasta la casilla amarilla." },
+  { s: D_SUM, wait: 4800, text: "Aquí hay una cuenta: 2 más 1. Cuenta las manzanas." },
+  { s: D_SUM, wait: 3800, press: '.opt[aria-label="Número 3"]', text: "Son 3 manzanas. Toca el 3." },
+  { s: D_OK, wait: 4500, text: "¡Muy bien! Ganas 10 puntos. Ya sabes jugar." },
+];
+let demoTimers = [],
+  demoPrev = null,
+  demoDone = false;
+const demoBody = (st) =>
+  st.phase === "move" ? moveScreen(st) : st.phase === "challenge" ? challengeScreen(st) : feedbackScreen(st);
+
+function stopDemo() {
+  demoTimers.forEach(clearTimeout);
+  demoTimers = [];
+  demoPrev = null;
+}
+function showDemoFrame(f) {
+  const box = document.querySelector(".demo-in");
+  if (!box) return;
+  box.innerHTML = demoBody(f.s);
+  const cap = document.querySelector(".tt");
+  if (cap) cap.textContent = f.text;
+  say(f.text);
+  const prev = demoPrev;
+  demoPrev = f.s;
+  if (motion && prev && prev.phase === "move" && f.s.phase === "move") {
+    const size = 56;
+    const dr = f.s.player[0] - prev.player[0];
+    const dc = f.s.player[1] - prev.player[1];
+    animate(".demo .grid", { x: [dc * size, 0], y: [dr * size, 0], duration: 450, ease: "outCubic" });
+    animate(".demo .tok", { x: [-dc * size, 0], y: [-dr * size, 0], scale: [1, 1.3, 1], duration: 450, ease: "outCubic" });
+  }
+}
+function startDemo() {
+  stopDemo();
+  demoDone = false;
+  const box = document.querySelector(".demo-step");
+  if (box) box.classList.add("wait"); // "A jugar" stays hidden until the demo ends
+  let t = 0;
+  DEMO.forEach((f, idx) => {
+    if (idx === DEMO.length - 1)
+      demoTimers.push(
+        setTimeout(() => {
+          demoDone = true;
+          if (!box) return;
+          box.classList.remove("wait");
+          if (motion) animate(box, { opacity: [0, 1], y: [20, 0], duration: 500, ease: "outBack" });
+        }, t + 1800),
+      );
+    demoTimers.push(setTimeout(() => showDemoFrame(f), t));
+    if (f.press)
+      demoTimers.push(
+        setTimeout(() => {
+          const el = document.querySelector(".demo-in " + f.press);
+          if (el) el.classList.add("press");
+        }, t + f.wait - 1300),
+      );
+    t += f.wait;
+  });
+}
+
 function startTutorial() {
   tutorialStep = 0;
   infoOpen = false;
   render();
 }
 function tutorialNext() {
+  if (TUTORIAL[tutorialStep].demo && !demoDone) return; // wait for the demo to finish
   if (tutorialStep >= TUTORIAL.length - 1) return endTutorial();
   tutorialStep++;
   render();
@@ -451,6 +534,7 @@ function tutorialBack() {
   }
 }
 function endTutorial() {
+  stopDemo();
   localStorage.setItem("tutorialDone", "1");
   tutorialStep = null;
   const n = pendingLevel;

@@ -1013,3 +1013,74 @@ html {
     width: 44px;
     height: 44px;
 }
+
+/* ---- Tutorial gameplay demo ---- */
+.demohead {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.demohead .tt {
+    flex: 1;
+    margin: 0;
+}
+
+.dc {
+    font-size: 24px;
+    line-height: 1.2;
+}
+
+.demo {
+    position: relative;
+    height: 440px;
+    flex: none;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.demo-in {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 358px;
+    margin-left: -179px;
+    transform: scale(0.66);
+    transform-origin: top center;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.demo .opt,
+.demo .mv {
+    position: relative;
+}
+
+.press {
+    outline: 6px solid #dc322f;
+    outline-offset: 3px;
+    transform: scale(1.06);
+}
+
+.press::after {
+    content: "\1F446";
+    position: absolute;
+    right: 6px;
+    bottom: -14px;
+    font-size: 54px;
+    line-height: 1;
+}
+
+.demo-step .btn {
+    height: 76px;
+}
+
+.skiprow {
+    display: flex;
+    justify-content: space-around;
+}
+
+.demo-step.wait {
+    visibility: hidden;
+}
