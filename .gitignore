@@ -2,3 +2,6 @@
 __pycache__/
 *.pyc
 frontend/py/
+node_modules/
+dist/
+dist

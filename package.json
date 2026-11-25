@@ -1,0 +1,11 @@
+{
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "build": "node build.mjs",
+        "preview": "npm run build && python3 -m http.server -d dist 8000"
+    },
+    "devDependencies": {
+        "esbuild": "^0.25.0"
+    }
+}

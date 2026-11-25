@@ -18,7 +18,7 @@ const VIEW = 6;
 const wide = matchMedia("(min-width: 900px)");
 
 const SOUNDS = {
-  music: "assets/audio/synthetic.mp3",
+  music: "assets/audio/synthetic.opus",
   move: "assets/move.mp3",
   tap: "assets/audio/click.mp3",
   correct: "assets/correct.mp3",
@@ -97,13 +97,13 @@ document.addEventListener("click", (e) => {
 });
 
 const pic = (name, alt, size) =>
-  `<img class="pic" src="assets/${name}.png" alt="${alt}" style="--s:${size}px">`;
+  `<img class="pic" src="assets/${name}.webp" alt="${alt}" style="--s:${size}px">`;
 const num = (n, size) => pic(`number_${n}`, `Número ${n}`, size);
-// Image theme for the counting objects: assets/objects/<THEME>_<n>.png
+// Image theme for the counting objects: assets/objects/<THEME>_<n>.webp
 // If an image is missing, it falls back to the ARASAAC number pictogram.
 const THEME = "apple";
 const quant = (n, size) =>
-  `<span class="quant"><img class="pic" src="assets/objects/${THEME}_${n}.png" alt="${n}" style="--s:${size}px" onerror="this.onerror=null;this.src='assets/number_${n}.png'"><b class="qn">${n}</b></span>`;
+  `<span class="quant"><img class="pic" src="assets/objects/${THEME}_${n}.webp" alt="${n}" style="--s:${size}px" onerror="this.onerror=null;this.src='assets/number_${n}.webp'"><b class="qn">${n}</b></span>`;
 const numTile = (n) => `<span class="tile-p">${quant(n, 70)}</span>`;
 const speaker = (text) =>
   !ttsLang
