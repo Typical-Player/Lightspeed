@@ -35,6 +35,7 @@ const CREDITS = [
 const STAR = `<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,1.5 15.2,8.4 22.6,9.2 17,14.2 18.7,21.6 12,17.8 5.3,21.6 7,14.2 1.4,9.2 8.8,8.4" fill="#FFC21A" stroke="#172033" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 const HEART = `<svg class="heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8.5-5.4-8.5-11.2A4.6 4.6 0 0 1 12 7.4a4.6 4.6 0 0 1 8.5 2.4C20.5 15.6 12 21 12 21z" fill="#FFC21A" stroke="#172033" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 const CHECK = `<svg class="check" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#1F7A45"/><path d="M6.5 12.5l3.8 3.8 7.2-8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const HOME = `<svg viewBox="0 0 24 24" width="44" height="44" aria-hidden="true"><path d="M3 11.5L12 3l9 8.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" fill="#FFD23F" stroke="#172033" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
 const TROPHY = `<svg class="trophy" viewBox="0 0 120 120" aria-hidden="true"><path d="M32 22H12v10a24 24 0 0 0 24 24M88 22h20v10a24 24 0 0 1-24 24" fill="none" stroke="#172033" stroke-width="5" stroke-linecap="round"/><path d="M30 10h60v32a30 30 0 0 1-60 0z" fill="#FFD23F" stroke="#172033" stroke-width="5" stroke-linejoin="round"/><rect x="52" y="72" width="16" height="16" fill="#FFD23F" stroke="#172033" stroke-width="5"/><rect x="34" y="88" width="52" height="16" rx="5" fill="#FFD23F" stroke="#172033" stroke-width="5"/></svg>`;
 
 const app = document.getElementById("app");
@@ -61,7 +62,14 @@ const setSolo = (v) => {
   solo = v;
   render(false);
 };
+let tutorialStep = null,
+  pendingLevel = null,
+  optSel = 0;
 const newGame = (n = difficulty) => {
+  if (localStorage.getItem("tutorialDone") !== "1") {
+    pendingLevel = n;
+    return startTutorial();
+  }
   difficulty = n;
   infoOpen = false;
   resetMotion();
@@ -78,18 +86,23 @@ audio.music.volume = 0.4;
 const play = (name) => {
   if (!sound) return;
   audio[name].currentTime = 0;
-  audio[name].play().catch(() => {});
+  audio[name].play().catch(() => { });
 };
 
 document.addEventListener("click", (e) => {
-  if (sound && audio.music.paused) audio.music.play().catch(() => {});
+  if (sound && audio.music.paused) audio.music.play().catch(() => { });
   if (e.target.closest("a, button")) play("tap");
 });
 
 const pic = (name, alt, size) =>
   `<img class="pic" src="assets/${name}.png" alt="${alt}" style="--s:${size}px">`;
 const num = (n, size) => pic(`number_${n}`, `Número ${n}`, size);
-const numTile = (n) => `<span class="tile-p">${num(n, 70)}</span>`;
+// Image theme for the counting objects: assets/objects/<THEME>_<n>.png
+// If an image is missing, it falls back to the ARASAAC number pictogram.
+const THEME = "apple";
+const quant = (n, size) =>
+  `<span class="quant"><img class="pic" src="assets/objects/${THEME}_${n}.png" alt="${n}" style="--s:${size}px" onerror="this.onerror=null;this.src='assets/number_${n}.png'"><b class="qn">${n}</b></span>`;
+const numTile = (n) => `<span class="tile-p">${quant(n, 70)}</span>`;
 const speaker = (text) =>
   !ttsLang
     ? ""
@@ -107,7 +120,8 @@ function loadVoices() {
       (voices.find((v) => v.lang.startsWith("es")) || voices[0] || {}).lang ||
       null;
   }
-  if (ttsLang !== before || settingsOpen) render(false);
+  if (ttsLang !== before) render(false);
+  else if (settingsOpen) refreshChrome(false);
 }
 speechSynthesis.onvoiceschanged = loadVoices;
 
@@ -126,15 +140,27 @@ function setLang(lang) {
   say("Hola");
 }
 
+// Rebuild only the gear / info buttons and their panels, without re-rendering
+// (and re-animating / re-speaking) the current screen underneath.
+function refreshChrome(anim = true) {
+  app.querySelectorAll(".gear, .settings, .infobtn").forEach((el) => el.remove());
+  app.insertAdjacentHTML("beforeend", chrome());
+  if (!motion || !anim) return;
+  if (settingsOpen || infoOpen)
+    animate(".settings", { scale: [0.9, 1], opacity: [0, 1], duration: 250, ease: "outQuad" });
+  if (settingsOpen)
+    animate(".gear", { rotate: [0, 90], duration: 400, ease: "outBack" });
+}
+
 function toggleSettings() {
   settingsOpen = !settingsOpen;
-  render();
+  refreshChrome();
 }
 
 function setSound(on) {
   sound = on;
   localStorage.setItem("sound", on ? "on" : "off");
-  if (on) audio.music.play().catch(() => {});
+  if (on) audio.music.play().catch(() => { });
   else {
     audio.music.pause();
     speechSynthesis.cancel();
@@ -143,7 +169,7 @@ function setSound(on) {
 
 function toggleInfo() {
   infoOpen = !infoOpen;
-  render();
+  refreshChrome();
 }
 
 const langName = (code) => {
@@ -161,11 +187,11 @@ function settingsPanel() {
   const langs = [...new Set(voices.map((v) => v.lang))].sort();
   const voice = ttsLang
     ? `<label>Idioma de la voz<select onchange="setLang(this.value)">${langs
-        .map(
-          (l) =>
-            `<option value="${l}"${l === ttsLang ? " selected" : ""}>${langName(l)}</option>`,
-        )
-        .join("")}</select></label>`
+      .map(
+        (l) =>
+          `<option value="${l}"${l === ttsLang ? " selected" : ""}>${langName(l)}</option>`,
+      )
+      .join("")}</select></label>`
     : `<p>No hay voces instaladas. El audio está desactivado.</p>`;
   const animations = `<label><input type="checkbox" ${motion ? "checked" : ""} onchange="setMotion(this.checked)"> Animaciones</label>`;
   const audioToggle = `<label><input type="checkbox" ${sound ? "checked" : ""} onchange="setSound(this.checked)"> Sonido</label>`;
@@ -227,6 +253,7 @@ async function call(path) {
   else if (kind === "answer")
     play(state.feedback === "ok" ? "correct" : "wrong");
   render();
+  if (kind === "new") slideIntoGame();
 }
 
 function board(s) {
@@ -284,10 +311,11 @@ function challengeScreen(s) {
   const c = s.challenge;
   const kind = c.value === 20 ? ["tp", "P"] : ["tb", "B"];
   const retry = s.feedback === "retry";
+  optSel = c.options.findIndex((n) => !s.tried.includes(n));
   const options = c.options
     .map(
       (n) =>
-        `<a class="opt${s.tried.includes(n) ? " tried" : ""}" aria-label="Número ${n}" onclick="call('answer/${n}')">${num(n, 100)}</a>`,
+        `<a class="opt${s.tried.includes(n) ? " tried" : ""}${n === c.options[optSel] ? " kb" : ""}" aria-label="Número ${n}" onclick="call('answer/${n}')">${quant(n, 100)}</a>`,
     )
     .join("");
   return `${bar(s)}
@@ -300,7 +328,7 @@ function challengeScreen(s) {
 
 function feedbackScreen(s) {
   const c = s.challenge;
-  const result = num(c.answer, 70);
+  const result = quant(c.answer, 70);
   const body =
     s.feedback === "ok"
       ? `<div class="center grow ok"><div class="stars">${STAR}${STAR}${STAR}</div><h1 class="big ok">¡Muy bien!</h1>${speaker("¡Muy bien!")}
@@ -323,22 +351,27 @@ function overScreen(s) {
   return `<div class="band"></div>
     <div class="center">${TROPHY}<h1 class="big">¡Llegaste a la meta!</h1><p class="win">${first ? "Ganas con " : "Terminas con "}<b>${mine} puntos</b></p>${speaker(`Llegaste a la meta. ${first ? "Ganas" : "Terminas"} con ${mine} puntos`)}</div>
     <div class="ranking">${rows}</div>
-    <a class="btn go sm" onclick="newGame()"><span class="tile-p">${pic("move_moveforward", "Avanzar", 56)}</span>Jugar otra vez</a>`;
+    <div class="menu"><a class="btn go sm" onclick="newGame()"><span class="tile-p">${pic("move_moveforward", "Avanzar", 56)}</span>Jugar otra vez</a><a class="btn go sm alt" onclick="toMenu()"><span class="tile-p">${HOME}</span>Menú principal</a></div>`;
 }
+
+const figure = (id) =>
+  `<span class="tok" style="background:${COLORS[id]}">${NAMES[id]}</span>`;
 
 function startScreen() {
   const levels = ["Fácil", "Medio", "Difícil"]
     .map(
-      (label, i) => `<a class="btn" onclick="newGame(${i + 1})">${label}</a>`,
+      (label, i) =>
+        `<a class="btn lvl" aria-label="${label}" onclick="newGame(${i + 1})">${STAR.repeat(i + 1)}</a>`,
     )
     .join("");
   const menu = loading
     ? `<div class="loading" role="status"><span class="spinner"></span><span id="loadmsg">${loadMsg}</span></div>`
     : `<div class="mode">
-        <a class="${solo ? "" : "on"}" onclick="setSolo(false)">Con bots</a>
-        <a class="${solo ? "on" : ""}" onclick="setSolo(true)">Solo</a>
+        <a class="${solo ? "" : "on"}" aria-label="Con bots" onclick="setSolo(false)">${[0, 1, 2, 3].map(figure).join("")}</a>
+        <a class="${solo ? "on" : ""}" aria-label="Solo" onclick="setSolo(true)">${figure(0)}</a>
       </div>
-      ${levels}`;
+      ${levels}
+      <a class="help" onclick="startTutorial()">Cómo jugar</a>`;
   return `<div class="band"></div>
   <div class="center grow"><div class="disc">${pic("boost", "Persona corriendo", 170)}</div><h1 class="title">Lightspeed</h1>${speaker("Lightspeed")}</div>
   <div class="menu">${menu}</div>`;
@@ -347,11 +380,10 @@ function startScreen() {
 function chrome() {
   const info = state
     ? ""
-    : `<button class="infobtn" aria-label="Información" onclick="toggleInfo()">i</button>${
-        infoOpen
-          ? `<div class="settings info">${CREDITS.map((t) => `<p>${t}</p>`).join("")}</div>`
-          : ""
-      }`;
+    : `<button class="infobtn" aria-label="Información" onclick="toggleInfo()">i</button>${infoOpen
+      ? `<div class="settings info">${CREDITS.map((t) => `<p>${t}</p>`).join("")}</div>`
+      : ""
+    }`;
   return `<button class="gear" aria-label="Ajustes" onclick="toggleSettings()">⚙</button>${settingsPanel()}${info}`;
 }
 
@@ -363,11 +395,138 @@ function render(entrance = true) {
     over: overScreen,
   };
   app.classList.toggle("play", !!state && state.phase === "move");
+  app.classList.toggle("start", !state && tutorialStep === null);
   app.innerHTML =
-    (state ? screens[state.phase](state) : startScreen()) + chrome();
+    (tutorialStep !== null
+      ? tutorialScreen()
+      : state
+        ? screens[state.phase](state)
+        : startScreen()) + chrome();
+  if (tutorialStep !== null) {
+    if (scope) scope.revert();
+    say(TUTORIAL[tutorialStep].text);
+    return;
+  }
   animateScreen(state, entrance);
   if (state && state.phase === "move")
     say(`El tutor sugiere ${SAY[state.suggestion.name]}`);
+}
+
+// ---------- Tutorial (first play, replayable from the menu) ----------
+const TUTORIAL = [
+  { pics: ["boost"], text: "Hola. Tienes que llegar a la meta." },
+  { pics: ["left", "move_moveforward", "right"], text: "Toca una flecha para moverte. También puedes usar las flechas del teclado." },
+  { pics: ["star"], text: "El tutor te ayuda. Sigue la estrella." },
+  { pics: ["blocked"], text: "En las casillas de colores hay una cuenta. Elige el número correcto." },
+  { pics: ["boost"], text: "Si aciertas, ganas puntos. Vamos." },
+];
+const BIGSTAR = STAR.replace('class="star"', 'class="star" style="width:150px;height:150px"');
+
+function tutorialScreen() {
+  const t = TUTORIAL[tutorialStep];
+  const last = tutorialStep === TUTORIAL.length - 1;
+  const size = t.pics.length > 1 ? 92 : 170;
+  const pics = t.pics.map((p) => (p === "star" ? BIGSTAR : pic(p, "", size))).join("");
+  const dots = TUTORIAL.map((_, i) => `<i class="${i === tutorialStep ? "on" : ""}"></i>`).join("");
+  return `<div class="band"></div>
+    <div class="center grow"><div class="tpics">${pics}</div><p class="big tt">${t.text}</p>${speaker(t.text)}</div>
+    <div class="tries tdots" aria-label="Paso ${tutorialStep + 1} de ${TUTORIAL.length}">${dots}</div>
+    ${go(last ? "A jugar" : "Siguiente", "tutorialNext()")}
+    <a class="skip" onclick="endTutorial()">Saltar</a>`;
+}
+function startTutorial() {
+  tutorialStep = 0;
+  infoOpen = false;
+  render();
+}
+function tutorialNext() {
+  if (tutorialStep >= TUTORIAL.length - 1) return endTutorial();
+  tutorialStep++;
+  render();
+}
+function tutorialBack() {
+  if (tutorialStep > 0) {
+    tutorialStep--;
+    render();
+  }
+}
+function endTutorial() {
+  localStorage.setItem("tutorialDone", "1");
+  tutorialStep = null;
+  const n = pendingLevel;
+  pendingLevel = null;
+  if (n) newGame(n);
+  else render();
+}
+
+// ---------- Keyboard ----------
+document.addEventListener("keydown", (e) => {
+  if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.target.matches && e.target.matches("select, input")) return;
+  const k = e.key;
+  const yes = k === "Enter" || k === " ";
+  let handled = true;
+  if (tutorialStep !== null) {
+    if (k === "ArrowRight" || yes) tutorialNext();
+    else if (k === "ArrowLeft") tutorialBack();
+    else if (k === "Escape") endTutorial();
+    else handled = false;
+  } else if (!state) {
+    if (!loading && ["1", "2", "3"].includes(k)) newGame(+k);
+    else handled = false;
+  } else if (state.phase === "move") {
+    const name = { ArrowLeft: "left", ArrowUp: "forward", ArrowRight: "right" }[k];
+    if (name && state.legal.includes(name)) call(`move/${name}`);
+    else if (!name) handled = false;
+  } else if (state.phase === "challenge") {
+    const opts = state.challenge.options;
+    const free = opts.filter((n) => !state.tried.includes(n));
+    if (/^\d$/.test(k) && free.includes(+k)) call(`answer/${k}`);
+    else if (k.startsWith("Arrow") && free.length) {
+      const dir = k === "ArrowLeft" || k === "ArrowUp" ? -1 : 1;
+      do optSel = (optSel + dir + opts.length) % opts.length;
+      while (state.tried.includes(opts[optSel]));
+      app.querySelectorAll(".opt").forEach((el, i) => el.classList.toggle("kb", i === optSel));
+    } else if (yes && free.length) call(`answer/${opts[optSel]}`);
+    else handled = false;
+  } else if (state.phase === "feedback") {
+    if (yes || k === "ArrowRight") call("next");
+    else handled = false;
+  } else if (state.phase === "over") {
+    if (yes) newGame();
+    else handled = false;
+  }
+  if (handled) e.preventDefault();
+});
+
+// ---------- Speak a button's name on hover (mouse devices only) ----------
+const canHover = matchMedia("(hover: hover)");
+app.addEventListener("mouseover", (e) => {
+  if (!canHover.matches) return;
+  const el = e.target.closest("a, button");
+  if (!el || el.contains(e.relatedTarget)) return; // still inside the same button
+  const name = el.getAttribute("aria-label") || el.textContent.trim();
+  if (name) say(name);
+});
+
+function toMenu() {
+  state = null;
+  infoOpen = false;
+  resetMotion();
+  render();
+}
+
+// Entering a game: the card and the valley background slide in from the right.
+function slideIntoGame() {
+  if (!motion) return;
+  if (window.slideBackground) slideBackground();
+  animate(app, {
+    x: [innerWidth, 0],
+    duration: 800,
+    ease: "outCubic",
+    // a lingering transform would break the position:fixed buttons inside
+    onComplete: () => (app.style.transform = ""),
+  });
 }
 
 wide.onchange = () => render(false);
