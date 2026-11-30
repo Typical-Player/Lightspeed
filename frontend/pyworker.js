@@ -13,18 +13,18 @@ const FILES = [
 let api = null;
 
 async function init() {
-  postMessage({ type: "msg", text: "Cargando Python..." });
+  postMessage({ type: "msg", text: "Cargando..." });
   const [pyodide, texts] = await Promise.all([
     loadPyodide(),
     Promise.all(FILES.map((f) => fetch(`py/${f}`).then((r) => r.text()))),
   ]);
-  postMessage({ type: "msg", text: "Cargando archivos…" });
+  postMessage({ type: "msg", text: "Contando manzanas..." });
   FILES.forEach((file, i) => {
     pyodide.FS.mkdirTree(`/app/${file.split("/")[0]}`);
     pyodide.FS.writeFile(`/app/${file}`, texts[i]);
   });
   pyodide.runPython("import sys; sys.path.insert(0, '/app')");
-  postMessage({ type: "msg", text: "Entrenando al tutor…" });
+  postMessage({ type: "msg", text: "Practicando..." });
   api = pyodide.pyimport("backend.api"); // heavy: trains the tutor
   postMessage({ type: "ready" });
 }
